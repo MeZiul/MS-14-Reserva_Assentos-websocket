@@ -105,11 +105,11 @@ Construir uma **API de reserva de assentos** consumida por bilheterias, sites de
 
 ## Marcos de entrega que envolvem este repositório
 
-| Aula | Marco | O que deve estar funcionando |
+| Etapa | Marco | O que deve estar funcionando |
 |---|---|---|
-| **32** | MS-C — WebSocket | Mapa ao vivo com autorização por canal, cronômetro de bloqueio e cliente de demonstração |
-| **35** | Integração | Os três serviços operando juntos, teste de rajada simultânea e documentação final |
-| **40** | Apresentação | Demonstração funcional ponta a ponta, incluindo disputa real pelo mesmo assento |
+| **5** | MS-C — WebSocket | Mapa ao vivo com autorização por canal, cronômetro de bloqueio e cliente de demonstração |
+| **6** | Integração | Os três serviços operando juntos, teste de rajada simultânea e documentação final |
+| **7** | Apresentação | Demonstração funcional ponta a ponta, incluindo disputa real pelo mesmo assento |
 
 Os marcos completos do projeto estão na seção 11 do [RFP](docs/RFP.md).
 
