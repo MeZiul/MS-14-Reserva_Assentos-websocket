@@ -1,93 +1,178 @@
-# MS-C — WebSocket
+# WS-14 · MS-C — WebSocket
 
-WS-14 — API de Reserva de Assentos · Microserviço C: transmissão em tempo real via WebSocket
+Microserviço **MS-C** do projeto **WS-14 — API de Reserva de Assentos**.
+Web Services · 4º semestre · CST em Análise e Desenvolvimento de Sistemas · IFRO Campus Vilhena · 2026/2.
 
-## Getting started
+| | |
+|---|---|
+| **RFP de referência** | [WS-14 — API de Reserva de Assentos](docs/RFP.md) |
+| **Microserviço** | MS-C — WebSocket |
+| **Tecnologias** | WebSocket (`ws` ou Socket.IO) · autorização por canal |
+| **Eixo do projeto** | Concorrência |
+| **Repositórios do projeto** | [`ms-a-rest`](../ms-a-rest) · [`ms-b-graphql`](../ms-b-graphql) · `ms-c-websocket` (este) |
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+> **Documento de referência**
+>
+> O RFP completo está versionado neste repositório em [`docs/RFP.md`](docs/RFP.md).
+> Ele descreve **o que** o serviço deve fazer, não **como** implementar — as decisões de projeto
+> são responsabilidade de quem desenvolve e fazem parte da avaliação.
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+---
 
-## Add your files
+## Responsabilidade deste repositório
 
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+Mapa de assentos ao vivo: todo bloqueio, venda ou liberação aparece instantaneamente para quem está olhando a mesma sessão.
+
+---
+
+## MS-C — WebSocket
+
+Serviço de tempo real e a parte mais visível do produto. Quem está olhando o mapa de uma sessão vê as poltronas mudarem de cor conforme outras pessoas bloqueiam, desistem e compram — sem recarregar a página e sem descobrir só no clique que o lugar já era.
+
+### 7.1 Canais e mensagens
+
+| Canal | Conteúdo transmitido |
+|---|---|
+| `sessao:{id}` | Mudanças de estado de qualquer assento da sessão: bloqueio, liberação, expiração e venda |
+| `sessao:{id}:setor:{setorId}` | Mesmo fluxo, restrito a um setor — para mapas grandes que carregam por partes |
+| `bloqueio:{id}` | Cronômetro regressivo do próprio bloqueio, avisos de prazo curto e o instante da expiração |
+| `promotor:{localId}` | Contadores agregados de ocupação e receita ao vivo — restrito ao papel `promotor` |
 
 ```
-cd existing_repo
-git remote add origin https://gitlab.fslab.dev/webservice-2026/ws-14-reserva-assentos/ms-c-websocket.git
-git branch -M main
-git push -uf origin main
+// exemplo de mensagem no canal sessao:{id}
+{
+  "evento": "assento.estado_alterado",
+  "sessaoId": "clx9a1m...",
+  "alteracoes": [
+    { "assentoId": "F12", "de": "livre",     "para": "bloqueado" },
+    { "assentoId": "F13", "de": "livre",     "para": "bloqueado" },
+    { "assentoId": "C04", "de": "bloqueado", "para": "livre", "motivo": "expiracao" }
+  ],
+  "livresRestantes": 87,
+  "versaoSessao": 1432,
+  "em": "2026-10-02T20:14:33.108Z"
+}
+
+// exemplo de mensagem no canal bloqueio:{id}
+{
+  "evento": "bloqueio.contagem",
+  "bloqueioId": "blk_7f3...",
+  "segundosRestantes": 45,
+  "expiraEm": "2026-10-02T20:15:18.000Z"
+}
 ```
 
-## Integrate with your tools
+### 7.2 Requisitos
 
-* [Set up project integrations](https://gitlab.fslab.dev/webservice-2026/ws-14-reserva-assentos/ms-c-websocket/-/settings/integrations)
+- Autenticação no momento do handshake — conexão sem sessão válida é recusada.
+- Autorização por canal: o canal `bloqueio:{id}` só aceita o dono do bloqueio; `promotor:{localId}` só aceita quem administra aquele local.
+- Salas ou canais, com inscrição e cancelamento de inscrição — trocar de sessão não pode deixar a inscrição anterior viva.
+- Cada mensagem carrega um número de versão crescente da sessão, para o cliente detectar mensagem perdida ou fora de ordem.
+- Reconexão com recuperação do estado atual: ao reconectar, o cliente recebe o mapa completo da sessão, não apenas os eventos posteriores.
+- Nenhuma mensagem revela a identidade de quem bloqueou o assento.
+- **Demonstrável sem interface própria:** a conexão, a inscrição em canal e o recebimento de eventos devem ser verificáveis por ferramenta de linha de comando (por exemplo `wscat`) ou por cliente de teste que suporte WebSocket. Não é exigida página HTML nem qualquer front-end.
 
-## Collaborate with your team
+---
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+## Contexto do produto
 
-## Test and Deploy
+Cinemas, teatros, casas de show, companhias aéreas e empresas de ônibus vendem o mesmo tipo de coisa: um lugar específico, numerado, que só pode pertencer a uma pessoa. Quando um espetáculo popular abre vendas, milhares de compradores entram no mapa de assentos ao mesmo tempo e muitos deles clicam *exatamente na mesma poltrona* no mesmo segundo. O sistema precisa escolher um vencedor e informar aos demais, imediatamente, que aquele lugar já não está disponível.
 
-Use the built-in continuous integration in GitLab.
+A dificuldade não está em gravar a reserva — está no intervalo entre a escolha e o pagamento. O comprador seleciona os assentos, digita os dados do cartão, confere o valor, erra o CVV, tenta de novo. Durante esses minutos o lugar não pode ser vendido a outra pessoa, mas também não pode ficar preso para sempre: se o comprador fechar o navegador, o assento tem que voltar ao mercado sozinho, sem que ninguém precise intervir. Esse **bloqueio temporário que expira por conta própria** é o coração do produto.
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+Some-se a isso a irregularidade do mundo real. Salas não são grades perfeitas: existem corredores, fileiras com quantidades diferentes de poltronas, lugares para cadeirantes e acompanhantes, cabines, camarotes e assentos com visão obstruída que valem menos. E há a regra que mais causa insatisfação quando falha: um grupo de quatro pessoas quer sentar junto, e o serviço precisa conseguir bloquear quatro poltronas adjacentes **de forma atômica** — ou todas, ou nenhuma. Reservar três e falhar na quarta é pior do que recusar o pedido inteiro.
 
-***
+Construir uma **API de reserva de assentos** consumida por bilheterias, sites de venda e aplicativos parceiros (B2B). O serviço é a autoridade sobre o que está livre, o que está bloqueado e o que está vendido em cada sessão, e garante que dois pedidos concorrentes jamais resultem na mesma poltrona vendida duas vezes.
 
-# Editing this README
+### Operações mínimas obrigatórias
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+| Operação | Descrição | Efeito no assento |
+|---|---|---|
+| `mapa` | Devolve a planta da sessão com o estado atual de cada lugar | nenhum (leitura) |
+| `bloquear` | Cria um bloqueio temporário sobre um conjunto de assentos, com prazo de expiração | `livre` → `bloqueado` |
+| `bloquear adjacentes` | Solicita N lugares contíguos na mesma fileira, deixando o serviço escolher quais | `livre` → `bloqueado` (tudo ou nada) |
+| `prorrogar` | Estende o prazo de um bloqueio ativo, dentro de um limite máximo | mantém `bloqueado` |
+| `confirmar` | Converte o bloqueio em reserva definitiva após o pagamento | `bloqueado` → `vendido` |
+| `liberar` | Cancela o bloqueio por desistência explícita do comprador | `bloqueado` → `livre` |
+| `expirar` | Liberação automática quando o prazo do bloqueio termina | `bloqueado` → `livre` |
+| `cancelar reserva` | Desfaz uma venda já confirmada, devolvendo o lugar ao mercado | `vendido` → `livre` |
 
-## Suggestions for a good README
+> **Escopo do pagamento**
+>
+> Este serviço **não processa pagamentos**. O cliente informa um comprovante ou referência externa no momento de confirmar. O que está sendo avaliado é o controle do estado do assento sob concorrência — não a integração com adquirentes.
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+---
 
-## Name
-Choose a self-explaining name for your project.
+## Marcos de entrega que envolvem este repositório
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+| Aula | Marco | O que deve estar funcionando |
+|---|---|---|
+| **32** | MS-C — WebSocket | Mapa ao vivo com autorização por canal, cronômetro de bloqueio e cliente de demonstração |
+| **35** | Integração | Os três serviços operando juntos, teste de rajada simultânea e documentação final |
+| **40** | Apresentação | Demonstração funcional ponta a ponta, incluindo disputa real pelo mesmo assento |
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+Os marcos completos do projeto estão na seção 11 do [RFP](docs/RFP.md).
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+---
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+## Stack obrigatória
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+Definida pela ementa da disciplina. Desvios precisam de autorização prévia do professor.
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+| Camada | Tecnologia |
+|---|---|
+| Runtime | Node.js |
+| API REST | Express |
+| Persistência | Prisma ORM sobre PostgreSQL |
+| Autenticação | BetterAuth com adapter Prisma |
+| Validação | Zod |
+| Documentação | Open-API 3.x + Swagger UI |
+| GraphQL | Servidor GraphQL à escolha, com resolvers sobre Prisma |
+| WebSocket | `ws` ou Socket.IO |
+| Ambiente | Docker Compose subindo a aplicação e o PostgreSQL |
+| Versionamento | Git — repositório com commits ao longo do semestre, não um envio único |
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+---
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+## Como executar
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+> Preencher durante o desenvolvimento. O RFP exige que o serviço suba **com um comando,
+> a partir deste README, em máquina limpa**.
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+```bash
+cp .env.example .env      # variáveis de ambiente
+docker compose up -d      # aplicação + PostgreSQL
+npx prisma migrate deploy # migrations
+npm run seed              # massa de teste
+```
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+| Item | Onde |
+|---|---|
+| Endpoint WebSocket | `ws://localhost:PORTA` |
+| Cliente de demonstração | a documentar |
 
-## License
-For open source projects, say how it is licensed.
+---
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+## Entregáveis e regras
+
+1. **Repositório Git** com os três microserviços e histórico de commits.
+2. **Especificação Open-API** versionada no repositório e servida via Swagger UI.
+3. **Docker Compose** que sobe aplicação e banco.
+4. **README** com instruções de instalação, variáveis de ambiente, comandos de migration e seed, e a justificativa da estratégia de controle de concorrência adotada.
+5. **Massa de teste** (seed) com pelo menos um mapa irregular — corredores, fileiras de tamanhos diferentes e lugares para cadeirante — suficiente para demonstrar todas as funcionalidades.
+6. **Script de rajada simultânea** que dispara pedidos concorrentes sobre o mesmo assento e imprime o resultado de cada um.
+7. **Apresentação** com demonstração funcional ponta a ponta.
+
+> **Independência entre projetos**
+>
+> Cada serviço é avaliado **isoladamente**. Toda entrada externa precisa ser demonstrável pelo Swagger, por `curl` ou por massa de teste própria. Integração com o projeto de colega, se houver, é **bônus opcional** e jamais pode ser pré-requisito da apresentação.
+
+- Trabalho **individual**. Discussão entre colegas é bem-vinda; código compartilhado, não.
+- Repositório Git com histórico distribuído ao longo do semestre. Commit único na véspera é penalizado.
+- Uso de assistentes de IA é permitido, mas o aluno precisa **explicar qualquer trecho** do próprio código quando questionado na apresentação.
+- Bibliotecas de terceiros são livres para a tarefa-fim (gerar comprovante, desenhar o mapa no cliente de demonstração). O que não pode é terceirizar a arquitetura do serviço nem o controle de concorrência.
+- O serviço deve subir com um comando, a partir do README, em máquina limpa.
+
+---
+
+RFP WS-14 · API de Reserva de Assentos · Web Services (WS) — 4º semestre · CST em Análise e Desenvolvimento de Sistemas · IFRO Campus Vilhena · período letivo 2026/2
