@@ -1,0 +1,2 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {interpretar,diferencas} from '../src/protocol.js';
+const id='12345678-1234-1234-1234-123456789abc';test('canal de setor',()=>assert.deepEqual(interpretar(`sessao:${id}:setor:${id}`),{tipo:'sessao',id,setorId:id}));test('canal inválido',()=>assert.throws(()=>interpretar('promotor:abc')));test('diferença sem identidade',()=>assert.deepEqual(diferencas([{assentoId:id,estado:'livre'}],[{assentoId:id,estado:'bloqueado',compradorId:'privado'}]),[{assentoId:id,de:'livre',para:'bloqueado'}]));

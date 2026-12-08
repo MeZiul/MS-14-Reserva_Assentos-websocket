@@ -1,0 +1,6 @@
+# Protocolo inicial (proposta)
+Endpoint /ws. Cookie BetterAuth no handshake. Cliente envia JSON com `acao` (`inscrever` ou `cancelar_inscricao`) e `canal`. UUIDs reais.
+- `sessao:{id}` ou `sessao:{id}:setor:{setorId}`: `sessao.mapa` inicial, depois `assento.estado_alterado` ou novo snapshot. Snapshot inclui assentos com coordenadas, fileira, número, atributo, estado e versão da sessão; delta contém `alteracoes` com assentoId, de, para. Motivo de liberação não é inferido pelo polling.
+- `bloqueio:{id}`: `bloqueio.contagem`, `bloqueio.prazo_curto`, `bloqueio.expirado` e `bloqueio.encerrado`; inclui situacao, expiraEm, segundosRestantes, sessaoId, versaoSessao. Aviso curto a partir de 60s (decisão proposta). Zero segundos não implica expiração persistida.
+- `promotor:{localId}`: `promotor.ocupacao`, lista de sessões com capacidade, vendidos, bloqueados, livres, receita decimal em string e versão individual. Agregação por local pode ser derivada da lista; não existe versão única do local no schema.
+- Mensagens incluem `em` ISO UTC; erros contêm código. Limites iniciais: 4096 bytes por comando, 16 canais, heartbeat 30s, buffer de saída 1 MiB. Sem replay histórico, reinscrição explícita pelo cliente.
