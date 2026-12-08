@@ -1,0 +1,422 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ──────────────────────────────────────────────
+// Autenticação (BetterAuth) 
+// ──────────────────────────────────────────────
+enum Papel {
+  COMPRADOR
+  PROMOTOR
+}
+
+enum EscopoChaveApi {
+  LEITURA
+  LEITURA_ESCRITA
+}
+
+model ChaveApi {
+  id      String         @id @default(uuid()) @db.Uuid
+  donoId  String         @db.Uuid
+  hash    String         @unique
+  prefixo String
+  nome    String
+  escopo  EscopoChaveApi @default(LEITURA)
+
+  ativa         Boolean   @default(true)
+  criadoEm      DateTime  @default(now())
+  ultimoUsoEm   DateTime?
+  revogadaEm    DateTime?
+  revogadaPorId String?   @db.Uuid
+
+  dono        Usuario  @relation("ChavesDoUsuario", fields: [donoId], references: [id])
+  revogadaPor Usuario? @relation("ChavesRevogadas", fields: [revogadaPorId], references: [id])
+
+  @@index([donoId])
+  @@index([revogadaPorId])
+  @@map("chaves_api")
+}
+
+model Usuario {
+  id              String   @id @default(uuid()) @db.Uuid
+  nome            String
+  email           String   @unique
+  emailVerificado Boolean  @default(false)
+  imagem          String?
+  papel           Papel    @default(COMPRADOR)
+  criadoEm        DateTime @default(now())
+  atualizadoEm    DateTime @updatedAt
+
+  sessoesAuth     Sessao_Autenticacao[]
+  conta           Conta[]
+  locais          Local[]
+  bloqueios       Bloqueio[]
+  reservas        Reserva[]
+  chavesApi       ChaveApi[]            @relation("ChavesDoUsuario")
+  chavesRevogadas ChaveApi[]            @relation("ChavesRevogadas")
+
+  webhooks Webhook[]
+
+  @@map("usuarios")
+}
+
+// nome distinto de "Sessao" (que já é a sessão de cinema/show)
+// para não colidir com o domínio do negócio
+model Sessao_Autenticacao {
+  id           String   @id @default(uuid()) @db.Uuid
+  usuarioId    String   @db.Uuid
+  token        String   @unique
+  expiraEm     DateTime
+  enderecoIp   String?
+  userAgent    String?
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@map("sessoes_autenticacao")
+}
+
+model Conta {
+  id         String @id @default(uuid()) @db.Uuid
+  usuarioId  String @db.Uuid
+  idNaConta  String
+  provedorId String
+
+  tokenAcesso              String?
+  tokenAtualizacao         String?
+  tokenAcessoExpiraEm      DateTime?
+  tokenAtualizacaoExpiraEm DateTime?
+
+  escopo          String?
+  tokenIdentidade String?
+  senha           String?
+
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@unique([provedorId, idNaConta])
+  @@index([usuarioId])
+  @@map("contas")
+}
+
+model Verificacao {
+  id            String   @id @default(uuid()) @db.Uuid
+  identificador String
+  valor         String
+  expiraEm      DateTime
+  criadoEm      DateTime @default(now())
+  atualizadoEm  DateTime @updatedAt
+
+  @@index([identificador])
+  @@map("verificacoes")
+}
+
+// ──────────────────────────────────────────────
+// Locais, mapas, sessões
+// ──────────────────────────────────────────────
+model Local {
+  id       String   @id @default(uuid()) @db.Uuid
+  nome     String
+  endereco String?
+  donoId   String   @db.Uuid
+  criadoEm DateTime @default(now())
+
+  dono  Usuario @relation(fields: [donoId], references: [id])
+  mapas Mapa[]
+
+  @@index([donoId])
+  @@map("locais")
+}
+
+model Mapa {
+  id              String   @id @default(uuid()) @db.Uuid
+  localId         String   @db.Uuid
+  nome            String
+  capacidadeTotal Int
+  versaoLayout    Int      @default(1)
+  criadoEm        DateTime @default(now())
+
+  local   Local    @relation(fields: [localId], references: [id])
+  setores Setor[]
+  sessoes Sessao[]
+
+  @@index([localId])
+  @@map("mapas")
+}
+
+model Setor {
+  id            String  @id @default(uuid()) @db.Uuid
+  mapaId        String  @db.Uuid
+  nome          String
+  ordemExibicao Int
+  categoria     String?
+
+  mapa     Mapa         @relation(fields: [mapaId], references: [id])
+  assentos Assento[]
+  faixas   FaixaPreco[]
+
+  @@index([mapaId])
+  @@map("setores")
+}
+
+enum AtributoAssento {
+  PADRAO
+  CADEIRANTE
+  ACOMPANHANTE
+  VISAO_OBSTRUIDA
+  CAMAROTE
+}
+
+model Assento {
+  id             String          @id @default(uuid()) @db.Uuid
+  setorId        String          @db.Uuid
+  fileira        String
+  numero         Int
+  x              Float
+  y              Float
+  atributo       AtributoAssento @default(PADRAO)
+  ordemNaFileira Int // usada para calcular blocos contíguos  
+  grupoContiguo  Int             @default(1)
+
+  setor   Setor           @relation(fields: [setorId], references: [id])
+  estados AssentoSessao[]
+
+  // não pode existir dois assentos iguais (fileira+número) no mesmo setor
+  @@unique([setorId, fileira, numero])
+  @@index([setorId, fileira, ordemNaFileira])
+  @@map("assentos")
+}
+
+enum SituacaoSessao {
+  AGENDADA
+  VENDAS_ABERTAS
+  ESGOTADA
+  REALIZADA
+  CANCELADA
+}
+
+model Sessao {
+  id                    String         @id @default(uuid()) @db.Uuid
+  mapaId                String         @db.Uuid
+  inicioEm              DateTime
+  situacao              SituacaoSessao @default(AGENDADA)
+  prazoBloqueioSegundos Int            @default(600)
+  maxProrrogacoes       Int            @default(2)
+  versao                Int            @default(0) // versão "lógica" p/ WebSocket
+  esgotadaEm            DateTime?
+  criadoEm              DateTime       @default(now())
+
+  mapa      Mapa            @relation(fields: [mapaId], references: [id])
+  faixas    FaixaPreco[]
+  assentos  AssentoSessao[]
+  bloqueios Bloqueio[]
+
+  @@index([mapaId, situacao])
+  @@map("sessoes")
+}
+
+model FaixaPreco {
+  id          String    @id @default(uuid()) @db.Uuid
+  sessaoId    String    @db.Uuid
+  setorId     String    @db.Uuid
+  valor       Decimal   @db.Decimal(10, 2)
+  meiaEntrada Decimal?  @db.Decimal(10, 2)
+  vigenteDe   DateTime  @default(now())
+  vigenteAte  DateTime?
+
+  sessao Sessao @relation(fields: [sessaoId], references: [id])
+  setor  Setor  @relation(fields: [setorId], references: [id])
+
+  @@unique([sessaoId, setorId])
+  @@map("faixas_preco")
+}
+
+// ──────────────────────────────────────────────
+// Estado do assento sob concorrência
+// ──────────────────────────────────────────────
+enum EstadoAssento {
+  LIVRE
+  BLOQUEADO
+  VENDIDO
+}
+
+model AssentoSessao {
+  id        String @id @default(uuid()) @db.Uuid
+  sessaoId  String @db.Uuid
+  assentoId String @db.Uuid
+
+  estado EstadoAssento @default(LIVRE)
+
+  bloqueioAtualId String? @db.Uuid
+  reservaAtualId  String? @db.Uuid
+
+  versao       Int      @default(0)
+  atualizadoEm DateTime @updatedAt
+
+  sessao Sessao @relation(fields: [sessaoId], references: [id])
+
+  assento Assento @relation(fields: [assentoId], references: [id])
+
+  bloqueioAtual Bloqueio? @relation("BloqueioAtual", fields: [bloqueioAtualId], references: [id])
+
+  reservaAtual Reserva? @relation("ReservaAtual", fields: [reservaAtualId], references: [id])
+
+  @@unique([sessaoId, assentoId])
+  @@index([sessaoId, estado])
+  @@index([bloqueioAtualId])
+  @@index([reservaAtualId])
+  @@map("assentos_sessao")
+}
+
+enum SituacaoBloqueio {
+  ATIVO
+  CONFIRMADO
+  EXPIRADO
+  LIBERADO
+}
+
+model Bloqueio {
+  id                String  @id @default(uuid()) @db.Uuid
+  sessaoId          String  @db.Uuid
+  compradorId       String  @db.Uuid
+  chaveIdempotencia String? @unique
+  chaveCriacao      String?
+  hashRequisicao    String?
+  assentosCriacao   Json?
+
+  criadoEm     DateTime         @default(now())
+  expiraEm     DateTime
+  prorrogacoes Int              @default(0)
+  situacao     SituacaoBloqueio @default(ATIVO)
+
+  sessao         Sessao          @relation(fields: [sessaoId], references: [id])
+  comprador      Usuario         @relation(fields: [compradorId], references: [id])
+  assentosAtuais AssentoSessao[] @relation("BloqueioAtual")
+  reserva        Reserva?
+
+  @@unique([compradorId, chaveCriacao])
+  @@index([sessaoId, situacao])
+  @@index([compradorId, situacao])
+  @@index([expiraEm])
+  @@map("bloqueios")
+}
+
+model Reserva {
+  id                  String    @id @default(uuid()) @db.Uuid
+  bloqueioOrigemId    String    @unique @db.Uuid
+  compradorId         String    @db.Uuid
+  valorTotal          Decimal   @db.Decimal(10, 2)
+  referenciaPagamento String
+  confirmadaEm        DateTime  @default(now())
+  canceladaEm         DateTime?
+
+  bloqueioOrigem Bloqueio        @relation(fields: [bloqueioOrigemId], references: [id])
+  comprador      Usuario         @relation(fields: [compradorId], references: [id])
+  assentosAtuais AssentoSessao[] @relation("ReservaAtual")
+
+  @@index([compradorId])
+  @@map("reservas")
+}
+
+enum EventoTipo {
+  BLOQUEIO_EXPIRADO
+  RESERVA_CONFIRMADA
+  RESERVA_CANCELADA
+  SESSAO_ESGOTADA
+  SESSAO_DISPONIVEL_NOVAMENTE
+  SESSAO_CANCELADA
+}
+
+enum SituacaoEntregaWebhook {
+  PENDENTE
+  SUCESSO
+  FALHA
+}
+
+model Webhook {
+  id      String @id @default(uuid()) @db.Uuid
+  donoId  String @db.Uuid
+  url     String
+  segredo String
+
+  eventos EventoTipo[]
+
+  ativo      Boolean   @default(true)
+  criadoEm   DateTime  @default(now())
+  revogadoEm DateTime?
+
+  dono     Usuario          @relation(fields: [donoId], references: [id])
+  entregas EntregaWebhook[]
+
+  @@index([donoId, ativo])
+  @@map("webhooks")
+}
+
+model EntregaWebhook {
+  id        String @id @default(uuid()) @db.Uuid
+  webhookId String @db.Uuid
+  eventoId  String @db.Uuid
+
+  evento  EventoTipo
+  payload Json
+
+  tentativa Int @default(1)
+
+  situacao SituacaoEntregaWebhook @default(PENDENTE)
+
+  codigoResposta Int?
+  corpoResposta  String?
+  duracaoMs      Int?
+  erro           String?
+
+  criadoEm   DateTime  @default(now())
+  tentadoEm  DateTime?
+  entregueEm DateTime?
+
+  webhook Webhook @relation(fields: [webhookId], references: [id])
+
+  @@unique([webhookId, eventoId, tentativa])
+  @@index([webhookId, criadoEm])
+  @@index([situacao, criadoEm])
+  @@map("entregas_webhook")
+}
+
+enum SituacaoEventoOutbox {
+  PENDENTE
+  PROCESSANDO
+  PROCESSADO
+  FALHA
+}
+
+model EventoOutbox {
+  id                 String               @id @default(uuid()) @db.Uuid
+  tipo               EventoTipo
+  sessaoId           String               @db.Uuid
+  localId            String               @db.Uuid
+  payload            Json
+  chaveDedupe        String               @unique
+  situacao           SituacaoEventoOutbox @default(PENDENTE)
+  tentativas         Int                  @default(0)
+  proximaTentativaEm DateTime             @default(now())
+  travadoAte         DateTime?
+  ultimoErro         String?
+  criadoEm           DateTime             @default(now())
+  processadoEm       DateTime?
+
+  @@index([situacao, proximaTentativaEm])
+  @@index([situacao, travadoAte])
+  @@index([localId, criadoEm])
+  @@map("eventos_outbox")
+}
