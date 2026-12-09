@@ -53,10 +53,6 @@ function eventoInicial(canal) {
         return 'sessao.mapa';
     }
 
-    if (canal.tipo === 'bloqueio') {
-        return 'bloqueio.contagem';
-    }
-
     return 'promotor.ocupacao';
 }
 
@@ -89,7 +85,7 @@ function removerInscricoesDeSessoes(inscricoes) {
 }
 
 server.on('upgrade', async (request, socket, head) => {
-    socket.on('error', () => {});
+    socket.on('error', () => { });
 
     try {
         if (request.url !== '/ws') {
@@ -129,7 +125,7 @@ wss.on('connection', (ws, request) => {
         recebeuPong = true;
     });
 
-    ws.on('error', () => {});
+    ws.on('error', () => { });
 
     const executarNaFila = operacao => {
         fila = fila
@@ -182,7 +178,7 @@ wss.on('connection', (ws, request) => {
                 });
 
                 enviar(ws, {
-                    evento: eventoInicial(canalInterpretado),
+                    evento: eventoInicial(canalInterpretado, atual),
                     canal: comandoRecebido.canal,
                     ...atual,
                 });
@@ -266,14 +262,23 @@ wss.on('connection', (ws, request) => {
                                 });
                             }
                         }
+                    } else if (inscricao.canalInterpretado.tipo === 'bloqueio') {
+                        const situacaoMudou = anterior.situacao !== atual.situacao;
+
+                        const contagemMudou = anterior.segundosRestantes !== atual.segundosRestantes;
+
+                        const prazoMudou = anterior.expiraEm !== atual.expiraEm;
+
+                        if (situacaoMudou || (atual.situacao === 'ATIVO' && (contagemMudou || prazoMudou))) {
+                            enviar(ws, {
+                                evento: eventoBloqueioOuPromotor(inscricao.canalInterpretado, atual), canal, ...atual
+                            });
+                        }
                     } else if (JSON.stringify(anterior) !== JSON.stringify(atual)) {
                         enviar(ws, {
-                            evento: eventoBloqueioOuPromotor(
-                                inscricao.canalInterpretado,
-                                atual,
-                            ),
+                            evento: 'promotor.ocupacao',
                             canal,
-                            ...atual,
+                            ...atual
                         });
                     }
 
