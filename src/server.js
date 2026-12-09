@@ -48,12 +48,12 @@ function enviar(ws, mensagem) {
     }));
 }
 
-function eventoInicial(canal) {
+function eventoInicial(canal, atual) {
     if (canal.tipo === 'sessao') {
         return 'sessao.mapa';
     }
 
-    return 'promotor.ocupacao';
+    return eventoBloqueioOuPromotor(canal, atual);
 }
 
 function eventoBloqueioOuPromotor(canal, atual) {
@@ -172,17 +172,20 @@ wss.on('connection', (ws, request) => {
                     throw new Error('LIMITE_CANAIS');
                 }
 
+                const evento = eventoInicial(canalInterpretado, atual);
+
                 inscricoes.set(comandoRecebido.canal, {
                     canalInterpretado,
                     atual,
                 });
 
                 enviar(ws, {
-                    evento: eventoInicial(canalInterpretado, atual),
+                    evento,
                     canal: comandoRecebido.canal,
                     ...atual,
                 });
             } catch (erro) {
+                console.error('[WS] Erro ao processar comando:', erro);
                 const codigo = CODIGOS_COMANDO_INVALIDO.has(erro.message)
                     ? erro.message
                     : 'COMANDO_INVALIDO';
